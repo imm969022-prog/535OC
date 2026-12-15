@@ -1,0 +1,2180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OC 535 — Linux Desktop Environment (Kernel 6.12-535)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --accent: #e95420;
+      --accent-hover: #d44414;
+      --bg-panel: rgba(248, 250, 252, 0.88);
+      --bg-window: #ffffff;
+      --bg-sidebar: #f1f5f9;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --border-color: rgba(15, 23, 42, 0.12);
+      --wallpaper: radial-gradient(circle at 20% 20%, #fff7ed 0%, #ffedd5 35%, #e0f2fe 75%, #dbeafe 100%);
+    }
+
+    body.dark-theme {
+      --bg-panel: rgba(15, 23, 42, 0.88);
+      --bg-window: #1e293b;
+      --bg-sidebar: #0f172a;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border-color: rgba(255, 255, 255, 0.12);
+      --wallpaper: radial-gradient(circle at 25% 25%, #1e1b4b 0%, #31102f 45%, #0f172a 100%);
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    input, textarea, .selectable-text {
+      user-select: text;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      background: var(--wallpaper);
+      color: var(--text-main);
+      /* Hide native cursor inside OC 535 viewport so our Linux cursor takes over */
+      cursor: none !important;
+    }
+
+    /* Ensure native cursor stays hidden over all interactive elements inside OC 535 */
+    #oc535-root, #oc535-root * {
+      cursor: none !important;
+    }
+
+    /* Custom Linux SVG Cursor Layer */
+    #linux-cursor {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 28px;
+      height: 28px;
+      pointer-events: none;
+      z-index: 999999;
+      transform: translate3d(-100px, -100px, 0);
+      transition: opacity 0.12s ease, transform 0.02s linear;
+      filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+      will-change: transform;
+    }
+
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .glass-panel {
+      background: var(--bg-panel);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-color: var(--border-color);
+    }
+
+    .os-window {
+      position: absolute;
+      background: var(--bg-window);
+      color: var(--text-main);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      box-shadow: 0 20px 45px -12px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0,0,0,0.04);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: box-shadow 0.18s ease, opacity 0.16s ease, transform 0.16s ease;
+      min-width: 320px;
+      min-height: 220px;
+    }
+
+    .os-window.active-window {
+      box-shadow: 0 28px 60px -10px rgba(0, 0, 0, 0.34), 0 0 0 2px var(--accent);
+    }
+
+    .os-window.maximized {
+      top: 34px !important;
+      left: 68px !important;
+      width: calc(100vw - 68px) !important;
+      height: calc(100vh - 34px) !important;
+      border-radius: 0 !important;
+    }
+
+    .window-resizer {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 16px;
+      height: 16px;
+      z-index: 20;
+    }
+
+    .desktop-icon {
+      width: 88px;
+      padding: 8px 6px;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 6px;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+
+    .desktop-icon:hover {
+      background: rgba(255, 255, 255, 0.45);
+      backdrop-filter: blur(6px);
+    }
+
+    body.dark-theme .desktop-icon:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .desktop-icon.selected {
+      background: rgba(233, 84, 32, 0.2);
+      outline: 1.5px solid var(--accent);
+    }
+
+    .dock-item {
+      position: relative;
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.15s ease;
+    }
+
+    .dock-item:hover {
+      transform: scale(1.12) translateX(3px);
+    }
+
+    .dock-dot {
+      position: absolute;
+      left: -6px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .dock-item.running.focused .dock-dot {
+      height: 16px;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.45);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.7);
+    }
+
+    @keyframes bootFadeOut {
+      0% { opacity: 1; }
+      80% { opacity: 1; }
+      100% { opacity: 0; pointer-events: none; }
+    }
+
+    .boot-splash {
+      animation: bootFadeOut 1.8s ease forwards;
+    }
+  </style>
+</head>
+<body>
+  <!-- Custom Linux SVG Cursor -->
+  <div id="linux-cursor" aria-hidden="true"></div>
+
+  <!-- Boot Splash Screen -->
+  <div id="boot-screen" class="boot-splash fixed inset-0 z-[99990] bg-slate-950 text-white flex flex-col items-center justify-center gap-5">
+    <div class="w-20 h-20 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center shadow-2xl shadow-orange-500/30 border border-orange-300/30">
+      <span class="font-mono-code font-bold text-2xl tracking-tighter">535</span>
+    </div>
+    <div class="text-center">
+      <h1 class="text-2xl font-bold tracking-tight">OC 535 <span class="text-orange-400 font-mono-code text-base">Linux 6.12-535</span></h1>
+      <p class="text-xs text-slate-400 mt-1 font-mono-code">Инициализация systemd, Hik Package Runtime и графической оболочки 535-Shell...</p>
+    </div>
+    <div class="w-56 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+      <div class="h-full bg-orange-500 rounded-full w-full transition-all duration-1000"></div>
+    </div>
+  </div>
+
+  <!-- Main OS Root Container -->
+  <div id="oc535-root" class="relative w-screen h-screen overflow-hidden select-none">
+
+    <!-- Top GNOME-Style Panel -->
+    <header id="top-panel" class="glass-panel fixed top-0 left-0 right-0 h-[34px] z-[9000] border-b flex items-center justify-between px-3 text-xs font-medium">
+      <div class="flex items-center gap-3">
+        <button id="btn-activities" class="interactive px-2.5 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 flex items-center gap-2 font-semibold transition">
+          <span class="w-2.5 h-2.5 rounded-full bg-[var(--accent)] inline-block"></span>
+          <span>Обзор</span>
+        </button>
+        <div class="h-3.5 w-[1px] bg-slate-400/30"></div>
+        <div id="active-app-indicator" class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+          <span>Рабочий стол OC 535</span>
+        </div>
+      </div>
+
+      <!-- Center Clock & Date -->
+      <button id="btn-clock" class="interactive px-3 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 font-semibold tracking-tight transition">
+        <span id="panel-clock">15 дек., 17:51</span>
+      </button>
+
+      <!-- Right System Tray -->
+      <div class="flex items-center gap-1.5">
+        <button id="btn-quick-upload" title="Загрузить .hik или файл в OC 535" class="interactive px-2 py-1 rounded-lg bg-orange-500/15 text-orange-700 dark:text-orange-300 hover:bg-orange-500/25 flex items-center gap-1.5 font-semibold transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          <span class="hidden sm:inline">Загрузить .hik</span>
+        </button>
+        <div id="btn-system-tray" class="interactive px-2.5 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 flex items-center gap-2.5 transition">
+          <span class="text-[11px] font-mono-code opacity-75 hidden md:inline">RU</span>
+          <!-- Wi-Fi SVG -->
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"/></svg>
+          <!-- Volume SVG -->
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+          <!-- Battery SVG -->
+          <div class="flex items-center gap-1">
+            <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/></svg>
+            <span class="text-[11px]">98%</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- System Tray Dropdown -->
+    <div id="system-tray-popover" class="hidden glass-panel fixed top-[40px] right-3 w-72 rounded-2xl border shadow-2xl p-4 z-[9500] text-xs space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm">OC 535 Workstation</div>
+          <div class="text-[11px] opacity-70 font-mono-code">Linux 6.12.0-535-generic x86_64</div>
+        </div>
+        <button id="btn-open-settings-tray" class="interactive p-2 rounded-xl bg-black/5 dark:hover:bg-white/10 hover:bg-black/10 transition" title="Параметры">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <div class="space-y-2 pt-1 border-t border-slate-400/20">
+        <div class="flex items-center justify-between">
+          <span>Громкость</span>
+          <input id="tray-volume" type="range" min="0" max="100" value="75" class="interactive w-36 accent-[var(--accent)]">
+        </div>
+        <div class="flex items-center justify-between">
+          <span>Яркость экрана</span>
+          <input id="tray-brightness" type="range" min="40" max="100" value="100" class="interactive w-36 accent-[var(--accent)]">
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button id="tray-toggle-theme" class="interactive p-2.5 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-orange-500 hover:text-white font-semibold flex items-center justify-center gap-1.5 transition">
+          <span>Тёмная тема</span>
+        </button>
+        <button id="tray-reboot" class="interactive p-2.5 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-rose-600 hover:text-white font-semibold flex items-center justify-center gap-1.5 transition">
+          <span>Перезагрузка</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Left Ubuntu/GNOME Dock -->
+    <aside id="left-dock" class="glass-panel fixed top-[34px] left-0 bottom-0 w-[68px] z-[8900] border-r flex flex-col items-center justify-between py-3">
+      <div id="dock-apps" class="flex flex-col items-center gap-2.5 w-full px-2">
+        <!-- Populated dynamically by JS -->
+      </div>
+
+      <div class="flex flex-col items-center gap-2.5 w-full px-2">
+        <button id="dock-launcher-btn" title="Показать все приложения (Super)" class="interactive dock-item w-11 h-11 rounded-2xl bg-black/5 dark:bg-white/10 hover:bg-[var(--accent)] hover:text-white flex items-center justify-center transition">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Desktop Workspace Area -->
+    <main id="desktop-area" class="fixed top-[34px] left-[68px] right-0 bottom-0 overflow-hidden">
+      <!-- Desktop Dropzone Overlay -->
+      <div id="dropzone-overlay" class="hidden absolute inset-4 rounded-3xl border-4 border-dashed border-orange-500 bg-orange-500/15 backdrop-blur-sm z-[8800] flex flex-col items-center justify-center pointer-events-none">
+        <div class="p-6 rounded-2xl bg-white/90 dark:bg-slate-900/90 shadow-xl text-center">
+          <div class="text-3xl mb-2">📦</div>
+          <div class="font-bold text-lg">Отпустите файл для загрузки в OC 535</div>
+          <div class="text-xs opacity-75 mt-1">Файлы <span class="font-mono-code font-bold text-orange-600">.hik</span> автоматически откроются в установщике пакетов</div>
+        </div>
+      </div>
+
+      <!-- Desktop Icons Grid -->
+      <div id="desktop-icons" class="p-4 flex flex-col flex-wrap content-start gap-3 h-full w-fit">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Watermark Badge in Bottom Right -->
+      <div class="absolute bottom-4 right-5 pointer-events-none text-right opacity-55">
+        <div class="text-xs font-bold tracking-wider uppercase">OC 535 Desktop</div>
+        <div class="text-[11px] font-mono-code">Kernel 6.12.0-535 • Lead Architect Edition</div>
+      </div>
+
+      <!-- Windows Layer -->
+      <div id="windows-layer" class="absolute inset-0 pointer-events-none"></div>
+    </main>
+
+    <!-- Applications Overview Modal ("Обзор") -->
+    <div id="overview-modal" class="hidden fixed inset-0 top-[34px] left-[68px] z-[8950] bg-slate-900/65 backdrop-blur-md p-8 flex flex-col items-center">
+      <div class="w-full max-w-2xl mb-8">
+        <input id="overview-search" type="text" placeholder="Поиск приложений и пакетов .hik в OC 535..." class="interactive w-full px-5 py-3 rounded-2xl bg-white/95 dark:bg-slate-800/95 text-slate-900 dark:text-white shadow-xl outline-none border border-white/20 text-sm" />
+      </div>
+      <div id="overview-grid" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-6 max-w-4xl w-full overflow-y-auto p-2">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+
+    <!-- Desktop Context Menu -->
+    <div id="context-menu" class="hidden glass-panel fixed w-56 rounded-xl border shadow-2xl py-1.5 z-[9600] text-xs font-medium">
+      <button data-action="new-folder" class="interactive w-full text-left px-3.5 py-2 hover:bg-[var(--accent)] hover:text-white flex items-center gap-2">
+        <span>📁 Новая папка</span>
+      </button>
+      <button data-action="upload-hik" class="interactive w-full text-left px-3.5 py-2 hover:bg-[var(--accent)] hover:text-white flex items-center gap-2">
+        <span>📦 Загрузить .hik файл с ПК</span>
+      </button>
+      <button data-action="open-terminal" class="interactive w-full text-left px-3.5 py-2 hover:bg-[var(--accent)] hover:text-white flex items-center gap-2">
+        <span>💻 Открыть терминал здесь</span>
+      </button>
+      <div class="my-1 border-t border-slate-400/20"></div>
+      <button data-action="open-settings" class="interactive w-full text-left px-3.5 py-2 hover:bg-[var(--accent)] hover:text-white flex items-center gap-2">
+        <span>🎨 Изменить фон и курсор</span>
+      </button>
+    </div>
+
+    <!-- Toast Notifications Container -->
+    <div id="toast-container" class="fixed top-[46px] right-4 z-[9700] flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Hidden Real File Input for Uploading .hik and regular files -->
+    <input id="real-file-input" type="file" multiple class="hidden" />
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * OC 535 — CORE KERNEL & DESKTOP SHELL ARCHITECTURE
+     * Designed & Engineered in 535 Style (Linux Kernel 6.12-535 + Hik Pkg)
+     * =========================================================================
+     */
+
+    // --- 1. CUSTOM LINUX CURSOR ENGINE ---
+    const linuxCursorEl = document.getElementById('linux-cursor');
+    let currentCursorStyle = localStorage.getItem('oc535_cursor_style') || 'adwaita';
+    let currentCursorSize = Number(localStorage.getItem('oc535_cursor_size')) || 28;
+    let cursorMode = 'default'; // 'default' | 'pointer' | 'text'
+
+    const CURSOR_SVGS = {
+      adwaita: {
+        default: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M5.5 3.2L5.5 22.8L10.3 18.1L13.7 25.2L16.5 23.9L13.1 16.8L19.6 16.8L5.5 3.2Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>`,
+        pointer: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M10.5 4.5C10.5 3.4 11.4 2.5 12.5 2.5C13.6 2.5 14.5 3.4 14.5 4.5V11.5H15.8C16.7 11.5 17.5 12.1 17.7 12.9C18.5 12.6 19.5 13 19.9 13.8C20.8 13.7 21.7 14.4 21.8 15.3L22 18.5C22 22.1 19.1 25 15.5 25H12.2C9.8 25 7.7 23.6 6.8 21.4L5.2 17.4C4.8 16.4 5.3 15.3 6.3 14.9C7.2 14.5 8.2 14.9 8.7 15.7L10.5 18V4.5Z" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>`,
+        text: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M10 5H18M10 23H18M14 5V23" stroke="#0F172A" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M10 5H18M10 23H18M14 5V23" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>`
+      },
+      breeze: {
+        default: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M5 3L21 15.5L13.5 16.8L17.2 24.5L14.4 25.8L10.7 18.1L5 22.5V3Z" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>`,
+        pointer: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M10.5 4.5C10.5 3.4 11.4 2.5 12.5 2.5C13.6 2.5 14.5 3.4 14.5 4.5V11.5H15.8C16.7 11.5 17.5 12.1 17.7 12.9C18.5 12.6 19.5 13 19.9 13.8C20.8 13.7 21.7 14.4 21.8 15.3L22 18.5C22 22.1 19.1 25 15.5 25H12.2C9.8 25 7.7 23.6 6.8 21.4L5.2 17.4C4.8 16.4 5.3 15.3 6.3 14.9C7.2 14.5 8.2 14.9 8.7 15.7L10.5 18V4.5Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>`,
+        text: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M9 5H19M9 23H19M14 5V23" stroke="#E95420" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>`
+      },
+      x11: {
+        default: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M4 3L20 14L13 16L16 24L13 25L10 17L4 21V3Z" fill="#E95420" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>`,
+        pointer: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="14" cy="14" r="7" fill="#E95420" stroke="#FFFFFF" stroke-width="2"/>
+          <circle cx="14" cy="14" r="2" fill="#FFFFFF"/>
+        </svg>`,
+        text: `<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M10 5H18M10 23H18M14 5V23" stroke="#E95420" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>`
+      }
+    };
+
+    function renderLinuxCursor() {
+      const pack = CURSOR_SVGS[currentCursorStyle] || CURSOR_SVGS.adwaita;
+      linuxCursorEl.innerHTML = pack[cursorMode] || pack.default;
+      linuxCursorEl.style.width = `${currentCursorSize}px`;
+      linuxCursorEl.style.height = `${currentCursorSize}px`;
+    }
+
+    renderLinuxCursor();
+
+    document.addEventListener('mousemove', (e) => {
+      linuxCursorEl.style.opacity = '1';
+      const offsetX = cursorMode === 'pointer' ? -8 : (cursorMode === 'text' ? -14 : -4);
+      const offsetY = cursorMode === 'text' ? -14 : -3;
+      linuxCursorEl.style.transform = `translate3d(${e.clientX + offsetX}px, ${e.clientY + offsetY}px, 0)`;
+
+      const target = e.target;
+      let nextMode = 'default';
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('.selectable-text'))) {
+        nextMode = 'text';
+      } else if (target && (target.closest('button') || target.closest('.interactive') || target.closest('.desktop-icon') || target.closest('a'))) {
+        nextMode = 'pointer';
+      }
+      if (nextMode !== cursorMode) {
+        cursorMode = nextMode;
+        renderLinuxCursor();
+      }
+    });
+
+    document.addEventListener('mouseleave', () => {
+      linuxCursorEl.style.opacity = '0';
+    });
+
+    document.addEventListener('mouseenter', () => {
+      linuxCursorEl.style.opacity = '1';
+    });
+
+    // --- 2. VIRTUAL FILESYSTEM & .HIK PACKAGE REGISTRY ---
+    const DEFAULT_HIK_APPS = [
+      {
+        id: 'firefox',
+        name: 'Firefox',
+        icon: '🦊',
+        color: 'from-orange-500 to-amber-500',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '133.0.535-linux',
+        author: 'Mozilla / 535 Maintainers',
+        description: 'Веб-браузер Firefox с поддержкой репозитория пакетов hik-hub.535.'
+      },
+      {
+        id: 'files',
+        name: 'Файлы',
+        icon: '📁',
+        color: 'from-sky-500 to-blue-600',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '535-nautilus 4.2',
+        author: '535 Core Team',
+        description: 'Файловый менеджер с поддержкой прямой установки пакетов .hik.'
+      },
+      {
+        id: 'terminal',
+        name: 'Терминал',
+        icon: '💻',
+        color: 'from-slate-800 to-slate-950',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '535-term 2.8',
+        author: '535 Core Team',
+        description: 'Эмулятор терминала bash с утилитой hik-pkg.'
+      },
+      {
+        id: 'hik-installer',
+        name: 'Менеджер .hik',
+        icon: '📦',
+        color: 'from-emerald-500 to-teal-600',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '1.4.2-hik',
+        author: '535 Package Architecture Group',
+        description: 'Установщик, инспектор и генератор пакетов формата .hik.'
+      },
+      {
+        id: 'settings',
+        name: 'Параметры',
+        icon: '⚙️',
+        color: 'from-indigo-500 to-purple-600',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '535-control-center 6.12',
+        author: '535 Core Team',
+        description: 'Центр управления системой OC 535, ядром, темой и курсором.'
+      },
+      {
+        id: 'editor',
+        name: 'Редактор кода',
+        icon: '📝',
+        color: 'from-amber-500 to-yellow-600',
+        pinned: true,
+        desktop: false,
+        builtin: true,
+        version: '535-gedit 1.9',
+        author: '535 Core Team',
+        description: 'Текстовый редактор и просмотрщик манифестов .hik.'
+      }
+    ];
+
+    const SAMPLE_HIK_PACKAGES = {
+      'sysmon-pro.hik': {
+        format: 'HIK-PKG-V1',
+        id: 'hik-sysmon-pro',
+        name: '535 System Monitor Pro',
+        version: '2.1.0',
+        author: 'Lead Architect (535)',
+        icon: '📊',
+        color: 'from-rose-500 to-pink-600',
+        dependencies: ['lib535-core >= 6.12', 'hik-runtime >= 1.0'],
+        description: 'Мониторинг нагрузки ядра Linux 6.12-535, потоков CPU, RAM и подсистемы ввода-вывода в реальном времени.',
+        appType: 'sysmon'
+      },
+      'calc-535.hik': {
+        format: 'HIK-PKG-V1',
+        id: 'hik-calc-535',
+        name: 'Инженерный калькулятор 535',
+        version: '1.3.4',
+        author: '535 Community',
+        icon: '🧮',
+        color: 'from-cyan-500 to-blue-600',
+        dependencies: ['lib535-gtk4', 'hik-runtime >= 1.0'],
+        description: 'Быстрый инженерный калькулятор для разработчиков ядра и системных администраторов.',
+        appType: 'calculator'
+      },
+      'snake-535.hik': {
+        format: 'HIK-PKG-V1',
+        id: 'hik-snake-535',
+        name: '535 Kernel Snake',
+        version: '1.0.5',
+        author: '535 Games Lab',
+        icon: '🐍',
+        color: 'from-lime-500 to-green-600',
+        dependencies: ['libsdl2-535', 'hik-runtime >= 1.0'],
+        description: 'Классическая аркадная игра «Змейка», скомпилированная в пакет .hik для OC 535.',
+        appType: 'snake'
+      }
+    };
+
+    // State initialization with localStorage persistence
+    let installedHikApps = JSON.parse(localStorage.getItem('oc535_installed_hik') || '[]');
+    let virtualFiles = JSON.parse(localStorage.getItem('oc535_vfs') || 'null') || [
+      { id: 'f1', path: '/home/user/Рабочий стол', name: 'sysmon-pro.hik', type: 'hik', size: '48 КБ', content: JSON.stringify(SAMPLE_HIK_PACKAGES['sysmon-pro.hik'], null, 2) },
+      { id: 'f2', path: '/home/user/Рабочий стол', name: 'README_535.txt', type: 'text', size: '2 КБ', content: 'Добро пожаловать в OC 535 (Kernel 6.12.0-535-generic)!\n\nВы можете:\n1. Дважды кликнуть на файл sysmon-pro.hik на рабочем столе, чтобы установить его.\n2. Открыть Firefox и зайти на hik-hub.535 для скачивания новых пакетов .hik.\n3. Перетащить любой файл .hik со своего компьютера прямо на рабочий стол OC 535.' },
+      { id: 'f3', path: '/home/user/Загрузки', name: 'calc-535.hik', type: 'hik', size: '36 КБ', content: JSON.stringify(SAMPLE_HIK_PACKAGES['calc-535.hik'], null, 2) },
+      { id: 'f4', path: '/home/user/Загрузки', name: 'snake-535.hik', type: 'hik', size: '54 КБ', content: JSON.stringify(SAMPLE_HIK_PACKAGES['snake-535.hik'], null, 2) },
+      { id: 'f5', path: '/home/user/Документы', name: 'kernel-build.conf', type: 'text', size: '4 КБ', content: '# OC 535 Kernel Configuration\nCONFIG_535_HIK_LOADER=y\nCONFIG_535_CUSTOM_CURSOR=y\nCONFIG_DEFAULT_HOSTNAME="oc535"\n' }
+    ];
+
+    function saveState() {
+      localStorage.setItem('oc535_installed_hik', JSON.stringify(installedHikApps));
+      localStorage.setItem('oc535_vfs', JSON.stringify(virtualFiles));
+    }
+
+    function getAllApps() {
+      return [...DEFAULT_HIK_APPS, ...installedHikApps];
+    }
+
+    // --- 3. NOTIFICATIONS (TOASTS) ---
+    function showToast(title, message, icon = '🔔') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      el.className = 'glass-panel pointer-events-auto w-80 p-3.5 rounded-2xl border shadow-xl flex items-start gap-3 transition-all duration-300 translate-x-4 opacity-0';
+      el.innerHTML = `
+        <div class="text-xl leading-none mt-0.5">${icon}</div>
+        <div class="flex-1 min-w-0">
+          <div class="font-bold text-xs">${title}</div>
+          <div class="text-[11px] opacity-80 mt-0.5 leading-snug">${message}</div>
+        </div>
+      `;
+      container.appendChild(el);
+      requestAnimationFrame(() => {
+        el.classList.remove('translate-x-4', 'opacity-0');
+      });
+      setTimeout(() => {
+        el.classList.add('translate-x-4', 'opacity-0');
+        setTimeout(() => el.remove(), 300);
+      }, 4000);
+    }
+
+    // --- 4. CLOCK & SYSTEM TRAY ---
+    function updateClock() {
+      const now = new Date();
+      const months = ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+      const day = now.getDate();
+      const month = months[now.getMonth()];
+      const hours = String(now.getHours()).padStart(2, '0');
+      const mins = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('panel-clock').textContent = `${day} ${month}, ${hours}:${mins}`;
+    }
+    updateClock();
+    setInterval(updateClock, 10000);
+
+    const trayPopover = document.getElementById('system-tray-popover');
+    document.getElementById('btn-system-tray').addEventListener('click', (e) => {
+      e.stopPropagation();
+      trayPopover.classList.toggle('hidden');
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!trayPopover.contains(e.target) && !e.target.closest('#btn-system-tray')) {
+        trayPopover.classList.add('hidden');
+      }
+      if (!e.target.closest('#context-menu')) {
+        document.getElementById('context-menu').classList.add('hidden');
+      }
+    });
+
+    document.getElementById('tray-brightness').addEventListener('input', (e) => {
+      document.getElementById('oc535-root').style.filter = `brightness(${e.target.value}%)`;
+    });
+
+    document.getElementById('tray-toggle-theme').addEventListener('click', () => {
+      toggleTheme();
+    });
+
+    document.getElementById('tray-reboot').addEventListener('click', () => {
+      const boot = document.getElementById('boot-screen');
+      boot.classList.remove('boot-splash');
+      void boot.offsetWidth;
+      boot.classList.add('boot-splash');
+      trayPopover.classList.add('hidden');
+    });
+
+    document.getElementById('btn-open-settings-tray').addEventListener('click', () => {
+      trayPopover.classList.add('hidden');
+      openApp('settings');
+    });
+
+    function toggleTheme(forceDark = null) {
+      const isDark = forceDark !== null ? forceDark : !document.body.classList.contains('dark-theme');
+      document.body.classList.toggle('dark-theme', isDark);
+      localStorage.setItem('oc535_dark', isDark ? '1' : '0');
+      const btn = document.getElementById('tray-toggle-theme');
+      if (btn) btn.innerHTML = `<span>${isDark ? 'Светлая тема' : 'Тёмная тема'}</span>`;
+    }
+
+    if (localStorage.getItem('oc535_dark') === '1') {
+      toggleTheme(true);
+    }
+
+    // --- 5. WINDOW MANAGER ---
+    let openWindows = [];
+    let zIndexCounter = 100;
+    let activeWindowId = null;
+
+    function focusWindow(winId) {
+      activeWindowId = winId;
+      zIndexCounter += 1;
+      openWindows.forEach(w => {
+        const el = document.getElementById(`win-${w.id}`);
+        if (!el) return;
+        if (w.id === winId) {
+          el.style.zIndex = zIndexCounter;
+          el.classList.add('active-window');
+          el.classList.remove('hidden');
+          w.minimized = false;
+          document.getElementById('active-app-indicator').innerHTML = `<span>${w.icon}</span><span>${w.title}</span>`;
+        } else {
+          el.classList.remove('active-window');
+        }
+      });
+      renderDock();
+    }
+
+    function closeWindow(winId) {
+      const el = document.getElementById(`win-${winId}`);
+      if (el) el.remove();
+      openWindows = openWindows.filter(w => w.id !== winId);
+      if (activeWindowId === winId) {
+        const topWin = openWindows[openWindows.length - 1];
+        if (topWin) focusWindow(topWin.id);
+        else {
+          activeWindowId = null;
+          document.getElementById('active-app-indicator').innerHTML = `<span>Рабочий стол OC 535</span>`;
+        }
+      }
+      renderDock();
+    }
+
+    function minimizeWindow(winId) {
+      const w = openWindows.find(x => x.id === winId);
+      const el = document.getElementById(`win-${winId}`);
+      if (w && el) {
+        w.minimized = true;
+        el.classList.add('hidden');
+      }
+      renderDock();
+    }
+
+    function toggleMaximizeWindow(winId) {
+      const el = document.getElementById(`win-${winId}`);
+      if (el) {
+        el.classList.toggle('maximized');
+      }
+    }
+
+    function createWindow({ appId, title, icon, width = 760, height = 500, contentHtml, onMount }) {
+      const existing = openWindows.find(w => w.appId === appId && !['editor', 'hik-installer'].includes(appId));
+      if (existing) {
+        focusWindow(existing.id);
+        return existing.id;
+      }
+
+      const winId = `${appId}-${Date.now()}`;
+      const offset = (openWindows.length % 6) * 28;
+      const left = Math.max(24, Math.min(window.innerWidth - width - 90, 90 + offset));
+      const top = Math.max(18, Math.min(window.innerHeight - height - 60, 42 + offset));
+
+      const winObj = { id: winId, appId, title, icon, minimized: false };
+      openWindows.push(winObj);
+
+      const winEl = document.createElement('div');
+      winEl.id = `win-${winId}`;
+      winEl.className = 'os-window pointer-events-auto';
+      winEl.style.width = `${Math.min(width, window.innerWidth - 88)}px`;
+      winEl.style.height = `${Math.min(height, window.innerHeight - 56)}px`;
+      winEl.style.left = `${left}px`;
+      winEl.style.top = `${top}px`;
+
+      winEl.innerHTML = `
+        <div class="window-header h-10 px-3.5 border-b border-slate-400/20 flex items-center justify-between bg-slate-100/80 dark:bg-slate-900/80 shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-base">${icon}</span>
+            <span class="font-semibold text-xs truncate">${title}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button data-win-action="min" class="interactive w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center text-xs transition" title="Свернуть">—</button>
+            <button data-win-action="max" class="interactive w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center text-xs transition" title="Развернуть">□</button>
+            <button data-win-action="close" class="interactive w-6 h-6 rounded-full bg-rose-500/15 text-rose-600 hover:bg-rose-500 hover:text-white flex items-center justify-center text-xs font-bold transition" title="Закрыть">✕</button>
+          </div>
+        </div>
+        <div class="window-body flex-1 overflow-hidden flex flex-col relative">
+          ${contentHtml}
+        </div>
+        <div class="window-resizer interactive" title="Изменить размер"></div>
+      `;
+
+      document.getElementById('windows-layer').appendChild(winEl);
+
+      // Focus on mousedown
+      winEl.addEventListener('mousedown', () => focusWindow(winId));
+
+      // Window Controls
+      winEl.querySelector('[data-win-action="close"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeWindow(winId);
+      });
+      winEl.querySelector('[data-win-action="min"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        minimizeWindow(winId);
+      });
+      winEl.querySelector('[data-win-action="max"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMaximizeWindow(winId);
+      });
+
+      // Dragging logic
+      const header = winEl.querySelector('.window-header');
+      header.addEventListener('dblclick', () => toggleMaximizeWindow(winId));
+      header.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button') || winEl.classList.contains('maximized')) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origLeft = winEl.offsetLeft;
+        const origTop = winEl.offsetTop;
+
+        function onMove(ev) {
+          winEl.style.left = `${Math.max(0, origLeft + (ev.clientX - startX))}px`;
+          winEl.style.top = `${Math.max(0, origTop + (ev.clientY - startY))}px`;
+        }
+        function onUp() {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+        }
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      // Resizing logic
+      const resizer = winEl.querySelector('.window-resizer');
+      resizer.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        if (winEl.classList.contains('maximized')) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origW = winEl.offsetWidth;
+        const origH = winEl.offsetHeight;
+
+        function onResize(ev) {
+          winEl.style.width = `${Math.max(340, origW + (ev.clientX - startX))}px`;
+          winEl.style.height = `${Math.max(240, origH + (ev.clientY - startY))}px`;
+        }
+        function onStop() {
+          document.removeEventListener('mousemove', onResize);
+          document.removeEventListener('mouseup', onStop);
+        }
+        document.addEventListener('mousemove', onResize);
+        document.addEventListener('mouseup', onStop);
+      });
+
+      focusWindow(winId);
+      if (onMount) onMount(winEl, winId);
+      return winId;
+    }
+
+    // --- 6. DOCK & DESKTOP RENDERING ---
+    function renderDock() {
+      const dockContainer = document.getElementById('dock-apps');
+      const apps = getAllApps().filter(a => a.pinned || openWindows.some(w => w.appId === a.id));
+      dockContainer.innerHTML = apps.map(app => {
+        const runningWins = openWindows.filter(w => w.appId === app.id);
+        const isRunning = runningWins.length > 0;
+        const isFocused = runningWins.some(w => w.id === activeWindowId && !w.minimized);
+        return `
+          <button data-dock-app="${app.id}" title="${app.name}" class="interactive dock-item ${isRunning ? 'running' : ''} ${isFocused ? 'focused' : ''} w-11 h-11 rounded-2xl bg-gradient-to-br ${app.color} text-white shadow-md flex items-center justify-center text-xl">
+            ${isRunning ? '<span class="dock-dot"></span>' : ''}
+            <span>${app.icon}</span>
+          </button>
+        `;
+      }).join('');
+
+      dockContainer.querySelectorAll('[data-dock-app]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const appId = btn.getAttribute('data-dock-app');
+          const existing = openWindows.find(w => w.appId === appId);
+          if (existing) {
+            if (existing.id === activeWindowId && !existing.minimized) {
+              minimizeWindow(existing.id);
+            } else {
+              focusWindow(existing.id);
+            }
+          } else {
+            openApp(appId);
+          }
+        });
+      });
+    }
+
+    function renderDesktopIcons() {
+      const container = document.getElementById('desktop-icons');
+      const desktopFiles = virtualFiles.filter(f => f.path === '/home/user/Рабочий стол');
+      const desktopApps = installedHikApps;
+
+      let html = `
+        <div data-desk-action="open-computer" class="interactive desktop-icon">
+          <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-700 to-slate-900 text-white shadow-md flex items-center justify-center text-2xl">🖥️</div>
+          <span class="text-[11px] font-semibold leading-tight drop-shadow-sm">Мой компьютер</span>
+        </div>
+        <div data-desk-action="open-downloads" class="interactive desktop-icon">
+          <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-md flex items-center justify-center text-2xl">📥</div>
+          <span class="text-[11px] font-semibold leading-tight drop-shadow-sm">Загрузки</span>
+        </div>
+        <div data-desk-action="open-firefox" class="interactive desktop-icon">
+          <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-md flex items-center justify-center text-2xl">🦊</div>
+          <span class="text-[11px] font-semibold leading-tight drop-shadow-sm">Firefox</span>
+        </div>
+      `;
+
+      desktopFiles.forEach(file => {
+        const isHik = file.name.endsWith('.hik');
+        html += `
+          <div data-file-id="${file.id}" class="interactive desktop-icon">
+            <div class="w-12 h-12 rounded-2xl ${isHik ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white' : 'bg-white/90 dark:bg-slate-800 text-slate-800 dark:text-white'} shadow-md flex items-center justify-center text-2xl relative">
+              <span>${isHik ? '📦' : '📄'}</span>
+              ${isHik ? '<span class="absolute -bottom-1 -right-1 px-1 py-0.2 bg-slate-900 text-emerald-400 text-[9px] font-mono-code font-bold rounded">.hik</span>' : ''}
+            </div>
+            <span class="text-[11px] font-semibold leading-tight break-all line-clamp-2 drop-shadow-sm">${file.name}</span>
+          </div>
+        `;
+      });
+
+      desktopApps.forEach(app => {
+        html += `
+          <div data-hik-app="${app.id}" class="interactive desktop-icon">
+            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br ${app.color} text-white shadow-md flex items-center justify-center text-2xl relative">
+              <span>${app.icon}</span>
+              <span class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white"></span>
+            </div>
+            <span class="text-[11px] font-semibold leading-tight line-clamp-2 drop-shadow-sm">${app.name}</span>
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+
+      // Bind interactions
+      container.querySelectorAll('.desktop-icon').forEach(icon => {
+        icon.addEventListener('click', (e) => {
+          e.stopPropagation();
+          container.querySelectorAll('.desktop-icon').forEach(i => i.classList.remove('selected'));
+          icon.classList.add('selected');
+        });
+      });
+
+      container.querySelector('[data-desk-action="open-computer"]')?.addEventListener('dblclick', () => openApp('files', { path: '/home/user' }));
+      container.querySelector('[data-desk-action="open-downloads"]')?.addEventListener('dblclick', () => openApp('files', { path: '/home/user/Загрузки' }));
+      container.querySelector('[data-desk-action="open-firefox"]')?.addEventListener('dblclick', () => openApp('firefox'));
+
+      container.querySelectorAll('[data-file-id]').forEach(el => {
+        el.addEventListener('dblclick', () => {
+          const f = virtualFiles.find(x => x.id === el.getAttribute('data-file-id'));
+          if (f) openVirtualFile(f);
+        });
+      });
+
+      container.querySelectorAll('[data-hik-app]').forEach(el => {
+        el.addEventListener('dblclick', () => {
+          openApp(el.getAttribute('data-hik-app'));
+        });
+      });
+    }
+
+    document.getElementById('desktop-area').addEventListener('click', () => {
+      document.querySelectorAll('.desktop-icon').forEach(i => i.classList.remove('selected'));
+    });
+
+    // --- 7. FILE UPLOAD & DRAG-AND-DROP (.HIK SUPPORT) ---
+    const realFileInput = document.getElementById('real-file-input');
+    const desktopArea = document.getElementById('desktop-area');
+    const dropOverlay = document.getElementById('dropzone-overlay');
+
+    document.getElementById('btn-quick-upload').addEventListener('click', () => {
+      realFileInput.click();
+    });
+
+    realFileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleUploadedFiles(e.target.files);
+        realFileInput.value = '';
+      }
+    });
+
+    desktopArea.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.remove('hidden');
+    });
+
+    desktopArea.addEventListener('dragleave', (e) => {
+      if (!desktopArea.contains(e.relatedTarget)) {
+        dropOverlay.classList.add('hidden');
+      }
+    });
+
+    desktopArea.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.add('hidden');
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        handleUploadedFiles(e.dataTransfer.files);
+      }
+    });
+
+    function handleUploadedFiles(fileList) {
+      Array.from(fileList).forEach(file => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const textContent = typeof reader.result === 'string' ? reader.result : '';
+          const isHik = file.name.toLowerCase().endsWith('.hik');
+          const newVFile = {
+            id: `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            path: '/home/user/Загрузки',
+            name: file.name,
+            type: isHik ? 'hik' : 'text',
+            size: `${Math.max(1, Math.round(file.size / 1024))} КБ`,
+            content: textContent
+          };
+          virtualFiles.push(newVFile);
+          saveState();
+          renderDesktopIcons();
+
+          if (isHik) {
+            showToast('Загружен пакет .hik', `Файл ${file.name} сохранён в Загрузки. Запуск установщика...`, '📦');
+            openHikInstallerWithFile(newVFile);
+          } else {
+            showToast('Файл загружен в OC 535', `${file.name} добавлен в /home/user/Загрузки`, '📁');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    function parseHikManifest(vFile) {
+      try {
+        const parsed = JSON.parse(vFile.content);
+        if (parsed && parsed.name) {
+          return {
+            format: parsed.format || 'HIK-PKG-V1',
+            id: parsed.id || `hik-${vFile.name.replace(/\.hik$/i, '').toLowerCase()}`,
+            name: parsed.name,
+            version: parsed.version || '1.0.0',
+            author: parsed.author || 'Сторонний разработчик',
+            icon: parsed.icon || '🧩',
+            color: parsed.color || 'from-orange-500 to-amber-600',
+            dependencies: parsed.dependencies || ['lib535-core >= 6.12', 'hik-runtime >= 1.0'],
+            description: parsed.description || `Пользовательский пакет ${vFile.name}, загруженный в OC 535.`,
+            appType: parsed.appType || 'custom-webapp',
+            customHtml: parsed.customHtml || null
+          };
+        }
+      } catch (_) {
+        // Fallback if user uploaded an arbitrary file renamed to .hik
+      }
+      const cleanName = vFile.name.replace(/\.hik$/i, '');
+      return {
+        format: 'HIK-PKG-RAW',
+        id: `hik-${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now().toString().slice(-3)}`,
+        name: cleanName,
+        version: '1.0.0-custom',
+        author: 'Локальный пользователь OC 535',
+        icon: '🚀',
+        color: 'from-violet-500 to-fuchsia-600',
+        dependencies: ['lib535-core >= 6.12', 'hik-compat-layer'],
+        description: `Автоматически упакованное приложение из файла ${vFile.name} (${vFile.size}).`,
+        appType: 'custom-note',
+        rawPayload: vFile.content.slice(0, 4000)
+      };
+    }
+
+    function openVirtualFile(vFile) {
+      if (vFile.name.toLowerCase().endsWith('.hik') || vFile.type === 'hik') {
+        openHikInstallerWithFile(vFile);
+      } else {
+        openApp('editor', { file: vFile });
+      }
+    }
+
+    // --- 8. APPLICATION LAUNCHERS ---
+    function openApp(appId, params = {}) {
+      document.getElementById('overview-modal').classList.add('hidden');
+
+      if (appId === 'firefox') return launchFirefox(params);
+      if (appId === 'files') return launchFiles(params);
+      if (appId === 'terminal') return launchTerminal();
+      if (appId === 'hik-installer') return launchHikManager(params);
+      if (appId === 'settings') return launchSettings(params);
+      if (appId === 'editor') return launchEditor(params);
+
+      // Installed .hik applications
+      const hikApp = installedHikApps.find(a => a.id === appId);
+      if (hikApp) {
+        return launchInstalledHikApp(hikApp);
+      }
+    }
+
+    // === APP 1: PRE-INSTALLED FIREFOX FOR OC 535 ===
+    function launchFirefox(params = {}) {
+      const initialUrl = params.url || 'about:535';
+      createWindow({
+        appId: 'firefox',
+        title: 'Firefox — Веб-браузер OC 535',
+        icon: '🦊',
+        width: 880,
+        height: 560,
+        contentHtml: `
+          <div class="flex flex-col h-full">
+            <!-- Firefox Tab Bar -->
+            <div class="h-9 bg-slate-200/80 dark:bg-slate-950/90 px-2 pt-1.5 flex items-center gap-1.5 border-b border-slate-400/20">
+              <div class="px-3 py-1 rounded-t-lg bg-white dark:bg-slate-800 text-xs font-semibold flex items-center gap-2 shadow-sm max-w-[220px]">
+                <span>🦊</span>
+                <span class="ff-tab-title truncate">Добро пожаловать в OC 535</span>
+              </div>
+              <button class="ff-home-btn interactive px-2 py-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 text-xs font-bold" title="Домашняя страница">+</button>
+            </div>
+
+            <!-- Firefox Navigation Toolbar -->
+            <div class="p-2 bg-white dark:bg-slate-800 border-b border-slate-400/20 flex items-center gap-2">
+              <button class="ff-back interactive p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-xs">◀</button>
+              <button class="ff-reload interactive p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-xs">↻</button>
+              <button class="ff-home-btn interactive p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-xs">🏠</button>
+              <div class="flex-1 flex items-center bg-slate-100 dark:bg-slate-900 rounded-xl px-3 py-1.5 border border-slate-300/60 dark:border-slate-700 focus-within:border-orange-500">
+                <span class="text-xs mr-2 opacity-60">🔒</span>
+                <input type="text" class="ff-url-input w-full bg-transparent text-xs font-mono-code outline-none" value="${initialUrl}" />
+              </div>
+              <button class="ff-go interactive px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold transition">Перейти</button>
+            </div>
+
+            <!-- Bookmarks Bar -->
+            <div class="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-400/20 flex items-center gap-2 text-[11px] overflow-x-auto">
+              <span class="opacity-50 font-semibold">Закладки:</span>
+              <button data-ff-nav="about:535" class="interactive px-2 py-0.5 rounded-md hover:bg-orange-500/15 text-orange-600 dark:text-orange-400 font-semibold">🦊 Стартовая OC 535</button>
+              <button data-ff-nav="https://hik-hub.535" class="interactive px-2 py-0.5 rounded-md hover:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold">📦 Репозиторий Hik-Hub (.hik)</button>
+              <button data-ff-nav="https://535-wiki.org" class="interactive px-2 py-0.5 rounded-md hover:bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold">📘 Документация Ядра 535</button>
+              <button data-ff-nav="https://ru.wikipedia.org" class="interactive px-2 py-0.5 rounded-md hover:bg-slate-500/15 font-medium">🌐 Википедия</button>
+            </div>
+
+            <!-- Viewport -->
+            <div class="ff-viewport flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-900 relative"></div>
+          </div>
+        `,
+        onMount(winEl) {
+          const urlInput = winEl.querySelector('.ff-url-input');
+          const viewport = winEl.querySelector('.ff-viewport');
+          const tabTitle = winEl.querySelector('.ff-tab-title');
+          let historyStack = [initialUrl];
+
+          function navigate(rawUrl) {
+            let url = rawUrl.trim();
+            if (!url) url = 'about:535';
+            if (!url.startsWith('about:') && !url.startsWith('http://') && !url.startsWith('https://')) {
+              if (url.includes('.') && !url.includes(' ')) {
+                url = 'https://' + url;
+              } else {
+                url = `about:search?q=${encodeURIComponent(url)}`;
+              }
+            }
+            urlInput.value = url;
+            historyStack.push(url);
+
+            if (url === 'about:535') {
+              tabTitle.textContent = 'OC 535 — Firefox Start';
+              viewport.innerHTML = `
+                <div class="max-w-3xl mx-auto p-8 space-y-6">
+                  <div class="flex items-center gap-4">
+                    <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-3xl shadow-lg">🦊</div>
+                    <div>
+                      <h1 class="text-2xl font-bold">Firefox для OC 535</h1>
+                      <p class="text-xs opacity-75">Оптимизирован для архитектуры x86_64 • Ядро Linux 6.12-535 • Интеграция с пакетами <span class="font-mono-code font-bold text-orange-600">.hik</span></p>
+                    </div>
+                  </div>
+
+                  <div class="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20 shadow-sm flex gap-2">
+                    <input type="text" class="ff-home-search w-full bg-transparent text-sm outline-none" placeholder="Поиск в интернете или введите адрес (например, hik-hub.535)..." />
+                    <button class="ff-home-search-btn interactive px-4 py-2 rounded-xl bg-orange-500 text-white text-xs font-bold">Найти</button>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div data-ff-card="https://hik-hub.535" class="interactive p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20 hover:border-emerald-500 transition shadow-sm">
+                      <div class="text-2xl mb-2">📦</div>
+                      <div class="font-bold text-sm">Hik-Hub Repository</div>
+                      <p class="text-xs opacity-70 mt-1">Скачивайте официальные программы в формате .hik прямо в OC 535 или на ваш ПК.</p>
+                    </div>
+                    <div data-ff-card="https://535-wiki.org" class="interactive p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20 hover:border-sky-500 transition shadow-sm">
+                      <div class="text-2xl mb-2">🐧</div>
+                      <div class="font-bold text-sm">Архитектура OC 535</div>
+                      <p class="text-xs opacity-70 mt-1">Заметки главного архитектора: устройство ядра 535, менеджер пакетов hik и оболочка.</p>
+                    </div>
+                    <div class="ff-upload-trigger interactive p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20 hover:border-orange-500 transition shadow-sm">
+                      <div class="text-2xl mb-2">⬆️</div>
+                      <div class="font-bold text-sm">Установить свой .hik</div>
+                      <p class="text-xs opacity-70 mt-1">Загрузить локальный файл .hik с вашего компьютера для немедленной установки.</p>
+                    </div>
+                  </div>
+                </div>
+              `;
+              viewport.querySelector('.ff-home-search-btn')?.addEventListener('click', () => {
+                const q = viewport.querySelector('.ff-home-search').value;
+                navigate(q || 'https://hik-hub.535');
+              });
+              viewport.querySelector('.ff-home-search')?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') navigate(e.target.value);
+              });
+              viewport.querySelectorAll('[data-ff-card]').forEach(c => {
+                c.addEventListener('click', () => navigate(c.getAttribute('data-ff-card')));
+              });
+              viewport.querySelector('.ff-upload-trigger')?.addEventListener('click', () => realFileInput.click());
+            } else if (url.includes('hik-hub.535')) {
+              tabTitle.textContent = 'Hik-Hub — Официальный каталог .hik';
+              viewport.innerHTML = `
+                <div class="max-w-4xl mx-auto p-6 space-y-5">
+                  <div class="p-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex flex-wrap items-center justify-between gap-4 shadow-lg">
+                    <div>
+                      <div class="text-xs font-mono-code uppercase tracking-wider opacity-80">Official 535 Package Index</div>
+                      <h2 class="text-xl font-bold mt-0.5">Hik-Hub — Магазин пакетов .hik</h2>
+                      <p class="text-xs opacity-90 mt-1">Нажмите «Установить в OC 535» или скачайте файл .hik на свой реальный ПК, чтобы протестировать загрузку!</p>
+                    </div>
+                    <button class="ff-upload-btn interactive px-4 py-2 rounded-xl bg-white text-emerald-800 text-xs font-bold shadow hover:bg-emerald-50 transition">⬆️ Загрузить .hik с ПК</button>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    ${Object.entries(SAMPLE_HIK_PACKAGES).map(([filename, pkg]) => `
+                      <div class="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20 flex flex-col justify-between shadow-sm">
+                        <div>
+                          <div class="flex items-center justify-between">
+                            <span class="text-3xl">${pkg.icon}</span>
+                            <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono-code text-[10px] font-bold">${filename}</span>
+                          </div>
+                          <h3 class="font-bold text-sm mt-3">${pkg.name}</h3>
+                          <div class="text-[11px] opacity-60 font-mono-code">v${pkg.version} • ${pkg.author}</div>
+                          <p class="text-xs opacity-80 mt-2 leading-relaxed">${pkg.description}</p>
+                        </div>
+                        <div class="mt-4 pt-3 border-t border-slate-400/20 flex flex-col gap-2">
+                          <button data-install-sample="${filename}" class="interactive w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">⚡ Скачать и установить в OC 535</button>
+                          <button data-download-real="${filename}" class="interactive w-full py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-[11px] font-semibold transition">💾 Сохранить .hik на реальный ПК</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `;
+              viewport.querySelector('.ff-upload-btn')?.addEventListener('click', () => realFileInput.click());
+              viewport.querySelectorAll('[data-install-sample]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                  const fname = btn.getAttribute('data-install-sample');
+                  const pkg = SAMPLE_HIK_PACKAGES[fname];
+                  const vFile = {
+                    id: `dl-${Date.now()}`,
+                    path: '/home/user/Загрузки',
+                    name: fname,
+                    type: 'hik',
+                    size: '45 КБ',
+                    content: JSON.stringify(pkg, null, 2)
+                  };
+                  virtualFiles.push(vFile);
+                  saveState();
+                  showToast('Загрузка завершена', `Пакет ${fname} загружен через Firefox`, '🦊');
+                  openHikInstallerWithFile(vFile);
+                });
+              });
+              viewport.querySelectorAll('[data-download-real]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                  const fname = btn.getAttribute('data-download-real');
+                  downloadRealHikFile(fname, JSON.stringify(SAMPLE_HIK_PACKAGES[fname], null, 2));
+                });
+              });
+            } else if (url.includes('535-wiki.org')) {
+              tabTitle.textContent = '535 Wiki — Манифест создателя OC 535';
+              viewport.innerHTML = `
+                <div class="max-w-3xl mx-auto p-8 space-y-4 leading-relaxed">
+                  <div class="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-600 font-mono-code text-xs font-bold">KERNEL ARCHITECTURE NOTES</div>
+                  <h1 class="text-2xl font-bold">Философия OC 535 и формата пакетов .hik</h1>
+                  <p class="text-sm opacity-85">OC 535 спроектирована как эталонная лёгкая Linux-система, где каждый компонент прозрачен, быстр и контролируется пользователем.</p>
+                  <div class="p-4 rounded-2xl bg-slate-900 text-slate-100 font-mono-code text-xs space-y-1">
+                    <div class="text-orange-400"># Структура пакета .hik (Hierarchical Instant Kernel-package)</div>
+                    <div>{</div>
+                    <div>&nbsp;&nbsp;"format": "HIK-PKG-V1",</div>
+                    <div>&nbsp;&nbsp;"name": "Моё приложение",</div>
+                    <div>&nbsp;&nbsp;"version": "1.0.0",</div>
+                    <div>&nbsp;&nbsp;"dependencies": ["lib535-core >= 6.12"]</div>
+                    <div>}</div>
+                  </div>
+                  <p class="text-sm opacity-85">Вы можете создать собственный пакет <span class="font-mono-code font-bold">.hik</span> в приложении <strong>Менеджер .hik</strong> или через терминал командой <span class="font-mono-code bg-black/10 dark:bg-white/10 px-1.5 py-0.5 rounded">hik create myapp</span>.</p>
+                </div>
+              `;
+            } else if (url.startsWith('about:search')) {
+              const q = decodeURIComponent(url.split('q=')[1] || '');
+              tabTitle.textContent = `${q} — Поиск 535`;
+              viewport.innerHTML = `
+                <div class="max-w-2xl mx-auto p-6 space-y-4">
+                  <div class="text-xs opacity-60">Результаты поиска в OC 535 по запросу: <strong>${q}</strong></div>
+                  <div class="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20">
+                    <button data-ff-jump="https://hik-hub.535" class="interactive text-left">
+                      <div class="text-xs text-emerald-600 font-mono-code">https://hik-hub.535</div>
+                      <div class="font-bold text-base text-blue-600 hover:underline">Hik-Hub — Скачать пакеты .hik для OC 535</div>
+                      <p class="text-xs opacity-75 mt-1">Официальный репозиторий программного обеспечения OC 535 с мгновенной установкой.</p>
+                    </button>
+                  </div>
+                  <div class="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-400/20">
+                    <button data-ff-jump="https://535-wiki.org" class="interactive text-left">
+                      <div class="text-xs text-emerald-600 font-mono-code">https://535-wiki.org</div>
+                      <div class="font-bold text-base text-blue-600 hover:underline">Документация ядра Linux 6.12-535</div>
+                      <p class="text-xs opacity-75 mt-1">Руководство по архитектуре OC 535 и сборке собственных пакетов .hik.</p>
+                    </button>
+                  </div>
+                </div>
+              `;
+              viewport.querySelectorAll('[data-ff-jump]').forEach(b => b.addEventListener('click', () => navigate(b.getAttribute('data-ff-jump'))));
+            } else {
+              tabTitle.textContent = url;
+              viewport.innerHTML = `
+                <div class="w-full h-full flex flex-col">
+                  <div class="px-4 py-1.5 bg-amber-500/15 text-amber-800 dark:text-amber-200 text-[11px] flex items-center justify-between">
+                    <span>Внешний ресурс: <strong>${url}</strong> (некоторые сайты блокируют встраивание в iframe)</span>
+                    <button data-ff-jump="https://hik-hub.535" class="interactive underline font-semibold">Вернуться в Hik-Hub</button>
+                  </div>
+                  <iframe src="${url}" class="w-full flex-1 border-0 bg-white"></iframe>
+                </div>
+              `;
+              viewport.querySelector('[data-ff-jump]')?.addEventListener('click', () => navigate('https://hik-hub.535'));
+            }
+          }
+
+          winEl.querySelector('.ff-go').addEventListener('click', () => navigate(urlInput.value));
+          urlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') navigate(urlInput.value);
+          });
+          winEl.querySelectorAll('.ff-home-btn').forEach(b => b.addEventListener('click', () => navigate('about:535')));
+          winEl.querySelector('.ff-reload').addEventListener('click', () => navigate(urlInput.value));
+          winEl.querySelector('.ff-back').addEventListener('click', () => {
+            if (historyStack.length > 1) {
+              historyStack.pop();
+              navigate(historyStack.pop());
+            }
+          });
+          winEl.querySelectorAll('[data-ff-nav]').forEach(b => {
+            b.addEventListener('click', () => navigate(b.getAttribute('data-ff-nav')));
+          });
+
+          navigate(initialUrl);
+        }
+      });
+    }
+
+    // Helper to download a real .hik file to user's host PC
+    function downloadRealHikFile(filename, content) {
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename.endsWith('.hik') ? filename : `${filename}.hik`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Файл сохранён на ваш ПК', `Теперь вы можете перетащить ${a.download} обратно в окно OC 535 для проверки установки!`, '💾');
+    }
+
+    // === APP 2: .HIK PACKAGE INSTALLER & MANAGER ===
+    function openHikInstallerWithFile(vFile) {
+      const manifest = parseHikManifest(vFile);
+      const alreadyInstalled = installedHikApps.some(a => a.id === manifest.id);
+
+      createWindow({
+        appId: 'hik-installer',
+        title: `Установщик пакетов .hik — ${vFile.name}`,
+        icon: '📦',
+        width: 560,
+        height: 440,
+        contentHtml: `
+          <div class="p-6 flex flex-col justify-between h-full">
+            <div class="space-y-4">
+              <div class="flex items-center gap-4 p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-400/20">
+                <div class="w-16 h-16 rounded-2xl bg-gradient-to-br ${manifest.color} text-white flex items-center justify-center text-3xl shadow-md shrink-0">
+                  ${manifest.icon}
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h2 class="font-bold text-lg truncate">${manifest.name}</h2>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono-code text-[10px] font-bold">${manifest.format}</span>
+                  </div>
+                  <div class="text-xs opacity-70 font-mono-code mt-0.5">Версия: ${manifest.version} • Автор: ${manifest.author}</div>
+                  <div class="text-[11px] opacity-60 mt-0.5">Файл: ${vFile.name} (${vFile.size})</div>
+                </div>
+              </div>
+
+              <p class="text-xs leading-relaxed opacity-85">${manifest.description}</p>
+
+              <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-400/20 space-y-1.5">
+                <div class="text-[11px] font-bold uppercase tracking-wider opacity-60">Проверка зависимостей ядра OC 535:</div>
+                ${manifest.dependencies.map(dep => `
+                  <div class="flex items-center justify-between text-xs font-mono-code">
+                    <span>${dep}</span>
+                    <span class="text-emerald-600 dark:text-emerald-400 font-bold">✓ удовлетворено</span>
+                  </div>
+                `).join('')}
+              </div>
+
+              <div class="hik-progress-box hidden space-y-1.5">
+                <div class="flex justify-between text-xs font-semibold">
+                  <span class="hik-status-text">Распаковка архива .hik...</span>
+                  <span class="hik-percent font-mono-code">0%</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div class="hik-bar h-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-4 border-t border-slate-400/20">
+              <button class="hik-inspect interactive px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-xs font-semibold transition">Код манифеста</button>
+              <div class="flex items-center gap-2">
+                <button class="hik-install-btn interactive px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-lg shadow-emerald-600/20 transition">
+                  ${alreadyInstalled ? '🔄 Переустановить пакет .hik' : '⚡ Установить в OC 535'}
+                </button>
+              </div>
+            </div>
+          </div>
+        `,
+        onMount(winEl, winId) {
+          winEl.querySelector('.hik-inspect').addEventListener('click', () => {
+            openApp('editor', { file: vFile });
+          });
+
+          const installBtn = winEl.querySelector('.hik-install-btn');
+          const progressBox = winEl.querySelector('.hik-progress-box');
+          const statusText = winEl.querySelector('.hik-status-text');
+          const percentEl = winEl.querySelector('.hik-percent');
+          const barEl = winEl.querySelector('.hik-bar');
+
+          installBtn.addEventListener('click', () => {
+            installBtn.disabled = true;
+            installBtn.classList.add('opacity-50');
+            progressBox.classList.remove('hidden');
+
+            const steps = [
+              { p: 25, text: 'Проверка цифровой подписи HIK-SHA256...' },
+              { p: 55, text: 'Копирование бинарников в /opt/535/apps...' },
+              { p: 85, text: 'Регистрация ярлыка в 535-Shell и меню приложений...' },
+              { p: 100, text: 'Установка успешно завершена!' }
+            ];
+
+            let idx = 0;
+            const timer = setInterval(() => {
+              const step = steps[idx];
+              barEl.style.width = `${step.p}%`;
+              percentEl.textContent = `${step.p}%`;
+              statusText.textContent = step.text;
+              idx++;
+
+              if (idx >= steps.length) {
+                clearInterval(timer);
+                installedHikApps = installedHikApps.filter(a => a.id !== manifest.id);
+                installedHikApps.push({ ...manifest, pinned: true, desktop: true });
+                saveState();
+                renderDesktopIcons();
+                renderDock();
+                showToast('Пакет .hik установлен!', `Приложение «${manifest.name}» добавлено на рабочий стол и в док-панель.`, manifest.icon);
+
+                installBtn.disabled = false;
+                installBtn.classList.remove('opacity-50');
+                installBtn.textContent = '🚀 Запустить приложение';
+                installBtn.classList.replace('bg-emerald-600', 'bg-orange-500');
+                installBtn.onclick = () => {
+                  closeWindow(winId);
+                  openApp(manifest.id);
+                };
+              }
+            }, 340);
+          });
+        }
+      });
+    }
+
+    function launchHikManager() {
+      createWindow({
+        appId: 'hik-installer',
+        title: 'Менеджер и Генератор пакетов .hik',
+        icon: '📦',
+        width: 720,
+        height: 500,
+        contentHtml: `
+          <div class="p-6 overflow-y-auto space-y-6 h-full">
+            <div class="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white">
+              <div>
+                <h2 class="font-bold text-lg">Центр пакетов формата .hik</h2>
+                <p class="text-xs opacity-90">Загружайте файлы .hik с вашего компьютера или сгенерируйте тестовый пакет прямо сейчас.</p>
+              </div>
+              <button class="hm-upload interactive px-4 py-2.5 rounded-xl bg-white text-emerald-900 font-bold text-xs shadow transition">⬆️ Выбрать .hik файл с ПК</button>
+            </div>
+
+            <!-- Generator Section -->
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-400/20 space-y-3">
+              <div class="font-bold text-sm">🛠️ Конструктор собственного .hik пакета</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label class="block opacity-70 mb-1">Название программы</label>
+                  <input type="text" class="hm-gen-name w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-400/30 outline-none" value="My Custom 535 App" />
+                </div>
+                <div>
+                  <label class="block opacity-70 mb-1">Иконка (эмодзи)</label>
+                  <input type="text" class="hm-gen-icon w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-400/30 outline-none" value="⚡" />
+                </div>
+                <div>
+                  <label class="block opacity-70 mb-1">Версия</label>
+                  <input type="text" class="hm-gen-ver w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-400/30 outline-none" value="1.0.0" />
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button class="hm-gen-download interactive px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition">💾 Скачать .hik на реальный ПК</button>
+                <button class="hm-gen-install interactive px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">⚡ Собрать и установить в OC 535</button>
+              </div>
+            </div>
+
+            <!-- Installed List -->
+            <div class="space-y-2">
+              <div class="font-bold text-sm">Установленные пакеты .hik (${installedHikApps.length})</div>
+              <div class="hm-installed-list space-y-2"></div>
+            </div>
+          </div>
+        `,
+        onMount(winEl) {
+          winEl.querySelector('.hm-upload').addEventListener('click', () => realFileInput.click());
+
+          function buildCustomPkg() {
+            const name = winEl.querySelector('.hm-gen-name').value.trim() || 'Custom 535 App';
+            const icon = winEl.querySelector('.hm-gen-icon').value.trim() || '⚡';
+            const version = winEl.querySelector('.hm-gen-ver').value.trim() || '1.0.0';
+            const slug = name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-');
+            return {
+              filename: `${slug}.hik`,
+              manifest: {
+                format: 'HIK-PKG-V1',
+                id: `hik-${slug}-${Date.now().toString().slice(-4)}`,
+                name,
+                version,
+                author: 'Создатель OC 535',
+                icon,
+                color: 'from-orange-500 to-rose-600',
+                dependencies: ['lib535-core >= 6.12', 'hik-runtime >= 1.0'],
+                description: `Собранный пользователем пакет ${name} (${version}) для OC 535.`,
+                appType: 'custom-note',
+                rawPayload: `Среда выполнения OC 535\nПакет: ${name}\nСтатус: Активен и проверен ядром Linux 6.12-535.`
+              }
+            };
+          }
+
+          winEl.querySelector('.hm-gen-download').addEventListener('click', () => {
+            const { filename, manifest } = buildCustomPkg();
+            downloadRealHikFile(filename, JSON.stringify(manifest, null, 2));
+          });
+
+          winEl.querySelector('.hm-gen-install').addEventListener('click', () => {
+            const { filename, manifest } = buildCustomPkg();
+            const vFile = {
+              id: `gen-${Date.now()}`,
+              path: '/home/user/Загрузки',
+              name: filename,
+              type: 'hik',
+              size: '12 КБ',
+              content: JSON.stringify(manifest, null, 2)
+            };
+            virtualFiles.push(vFile);
+            saveState();
+            openHikInstallerWithFile(vFile);
+          });
+
+          function renderList() {
+            const listEl = winEl.querySelector('.hm-installed-list');
+            if (installedHikApps.length === 0) {
+              listEl.innerHTML = `<div class="text-xs opacity-60 p-4 rounded-xl border border-dashed border-slate-400/30 text-center">Пока нет установленных пользовательских пакетов .hik. Попробуйте установить sysmon-pro.hik с рабочего стола!</div>`;
+              return;
+            }
+            listEl.innerHTML = installedHikApps.map(app => `
+              <div class="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-400/20 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <span class="text-2xl">${app.icon}</span>
+                  <div>
+                    <div class="font-bold text-xs">${app.name} <span class="font-mono-code opacity-60">v${app.version}</span></div>
+                    <div class="text-[11px] opacity-65">${app.description}</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button data-run-hik="${app.id}" class="interactive px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-semibold">Открыть</button>
+                  <button data-del-hik="${app.id}" class="interactive px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 hover:bg-rose-500 hover:text-white text-xs font-semibold">Удалить</button>
+                </div>
+              </div>
+            `).join('');
+
+            listEl.querySelectorAll('[data-run-hik]').forEach(b => b.addEventListener('click', () => openApp(b.getAttribute('data-run-hik'))));
+            listEl.querySelectorAll('[data-del-hik]').forEach(b => b.addEventListener('click', () => {
+              const id = b.getAttribute('data-del-hik');
+              installedHikApps = installedHikApps.filter(a => a.id !== id);
+              saveState();
+              renderDesktopIcons();
+              renderDock();
+              renderList();
+              showToast('Пакет удалён', 'Приложение удалено из системы OC 535', '🗑️');
+            }));
+          }
+          renderList();
+        }
+      });
+    }
+
+    // === INSTALLED .HIK MINI-APPS ===
+    function launchInstalledHikApp(hikApp) {
+      if (hikApp.appType === 'sysmon') {
+        createWindow({
+          appId: hikApp.id,
+          title: `${hikApp.name} — Мониторинг ядра 6.12-535`,
+          icon: hikApp.icon,
+          width: 600,
+          height: 420,
+          contentHtml: `
+            <div class="p-6 space-y-5 overflow-y-auto h-full">
+              <div class="grid grid-cols-3 gap-3">
+                <div class="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20">
+                  <div class="text-[11px] opacity-70 font-semibold">Нагрузка CPU (8 ядер)</div>
+                  <div class="sys-cpu text-2xl font-bold text-rose-600 font-mono-code mt-1">14.2%</div>
+                </div>
+                <div class="p-4 rounded-2xl bg-sky-500/10 border border-sky-500/20">
+                  <div class="text-[11px] opacity-70 font-semibold">ОЗУ (DDR5 32 ГБ)</div>
+                  <div class="sys-ram text-2xl font-bold text-sky-600 font-mono-code mt-1">3.8 ГБ</div>
+                </div>
+                <div class="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
+                  <div class="text-[11px] opacity-70 font-semibold">Ядро Linux</div>
+                  <div class="text-sm font-bold text-emerald-600 font-mono-code mt-2">6.12.0-535</div>
+                </div>
+              </div>
+              <div class="p-4 rounded-2xl bg-slate-900 text-slate-200 font-mono-code text-xs space-y-1.5">
+                <div class="text-orange-400 font-bold">PID &nbsp;&nbsp; USER &nbsp;&nbsp;&nbsp; CPU% &nbsp; COMMAND</div>
+                <div>1 &nbsp;&nbsp;&nbsp;&nbsp; root &nbsp;&nbsp;&nbsp; 0.1% &nbsp; /sbin/init systemd --535</div>
+                <div>412 &nbsp;&nbsp; user &nbsp;&nbsp;&nbsp; 2.4% &nbsp; /usr/bin/535-shell --wayland</div>
+                <div>890 &nbsp;&nbsp; user &nbsp;&nbsp;&nbsp; 5.8% &nbsp; /usr/lib/firefox/firefox-535</div>
+                <div>1024 &nbsp; user &nbsp;&nbsp;&nbsp; 1.2% &nbsp; /usr/bin/hik-daemon --watch</div>
+              </div>
+            </div>
+          `,
+          onMount(winEl) {
+            const iv = setInterval(() => {
+              if (!document.body.contains(winEl)) return clearInterval(iv);
+              const cpu = (8 + Math.random() * 14).toFixed(1);
+              winEl.querySelector('.sys-cpu').textContent = `${cpu}%`;
+            }, 1200);
+          }
+        });
+      } else if (hikApp.appType === 'calculator') {
+        createWindow({
+          appId: hikApp.id,
+          title: hikApp.name,
+          icon: hikApp.icon,
+          width: 340,
+          height: 440,
+          contentHtml: `
+            <div class="p-4 flex flex-col h-full gap-3">
+              <input type="text" readonly class="calc-display w-full p-4 rounded-2xl bg-slate-100 dark:bg-slate-900 text-right font-mono-code text-2xl font-bold outline-none" value="0" />
+              <div class="grid grid-cols-4 gap-2 flex-1">
+                ${['7','8','9','/','4','5','6','*','1','2','3','-','C','0','=','+'].map(k => `
+                  <button data-key="${k}" class="interactive rounded-xl font-mono-code font-bold text-base ${k === '=' ? 'bg-orange-500 text-white' : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'} transition">${k}</button>
+                `).join('')}
+              </div>
+            </div>
+          `,
+          onMount(winEl) {
+            const disp = winEl.querySelector('.calc-display');
+            let expr = '';
+            winEl.querySelectorAll('[data-key]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const k = btn.getAttribute('data-key');
+                if (k === 'C') { expr = ''; disp.value = '0'; }
+                else if (k === '=') {
+                  try {
+                    expr = String(Function(`"use strict"; return (${expr || 0})`)());
+                    disp.value = expr;
+                  } catch { disp.value = 'Ошибка'; expr = ''; }
+                } else {
+                  expr += k;
+                  disp.value = expr;
+                }
+              });
+            });
+          }
+        });
+      } else if (hikApp.appType === 'snake') {
+        createWindow({
+          appId: hikApp.id,
+          title: hikApp.name,
+          icon: hikApp.icon,
+          width: 420,
+          height: 460,
+          contentHtml: `
+            <div class="p-4 flex flex-col items-center justify-between h-full bg-slate-950 text-white">
+              <div class="w-full flex justify-between text-xs font-mono-code">
+                <span>535 KERNEL SNAKE</span>
+                <span class="snake-score text-emerald-400 font-bold">Счёт: 0</span>
+              </div>
+              <canvas class="snake-canvas rounded-xl border border-slate-800 bg-slate-900" width="320" height="320"></canvas>
+              <div class="text-[11px] opacity-70">Управление: стрелки на клавиатуре</div>
+            </div>
+          `,
+          onMount(winEl) {
+            const canvas = winEl.querySelector('.snake-canvas');
+            const ctx = canvas.getContext('2d');
+            let snake = [{x: 8, y: 8}];
+            let dir = {x: 1, y: 0};
+            let food = {x: 12, y: 10};
+            let score = 0;
+
+            function onKey(e) {
+              if (!document.body.contains(winEl)) return document.removeEventListener('keydown', onKey);
+              if (e.key === 'ArrowUp' && dir.y === 0) dir = {x: 0, y: -1};
+              if (e.key === 'ArrowDown' && dir.y === 0) dir = {x: 0, y: 1};
+              if (e.key === 'ArrowLeft' && dir.x === 0) dir = {x: -1, y: 0};
+              if (e.key === 'ArrowRight' && dir.x === 0) dir = {x: 1, y: 0};
+            }
+            document.addEventListener('keydown', onKey);
+
+            const loop = setInterval(() => {
+              if (!document.body.contains(winEl)) return clearInterval(loop);
+              const head = { x: (snake[0].x + dir.x + 16) % 16, y: (snake[0].y + dir.y + 16) % 16 };
+              snake.unshift(head);
+              if (head.x === food.x && head.y === food.y) {
+                score += 10;
+                winEl.querySelector('.snake-score').textContent = `Счёт: ${score}`;
+                food = { x: Math.floor(Math.random() * 16), y: Math.floor(Math.random() * 16) };
+              } else {
+                snake.pop();
+              }
+              ctx.fillStyle = '#0f172a';
+              ctx.fillRect(0, 0, 320, 320);
+              ctx.fillStyle = '#e95420';
+              ctx.fillRect(food.x * 20 + 2, food.y * 20 + 2, 16, 16);
+              ctx.fillStyle = '#10b981';
+              snake.forEach(s => ctx.fillRect(s.x * 20 + 1, s.y * 20 + 1, 18, 18));
+            }, 140);
+          }
+        });
+      } else {
+        createWindow({
+          appId: hikApp.id,
+          title: `${hikApp.name} (.hik App)`,
+          icon: hikApp.icon,
+          width: 520,
+          height: 380,
+          contentHtml: `
+            <div class="p-6 space-y-4 overflow-y-auto h-full">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-br ${hikApp.color} text-white flex items-center justify-center text-2xl">${hikApp.icon}</div>
+                <div>
+                  <h2 class="font-bold text-base">${hikApp.name}</h2>
+                  <div class="text-xs opacity-60 font-mono-code">Пакет .hik v${hikApp.version} • Запущено в контейнере 535</div>
+                </div>
+              </div>
+              <p class="text-xs opacity-85">${hikApp.description}</p>
+              <pre class="selectable-text p-4 rounded-2xl bg-slate-900 text-emerald-400 font-mono-code text-xs overflow-x-auto whitespace-pre-wrap">${hikApp.rawPayload || 'Приложение готово к работе в OC 535.'}</pre>
+            </div>
+          `
+        });
+      }
+    }
+
+    // === APP 3: FILE MANAGER ("ФАЙЛЫ") ===
+    function launchFiles(params = {}) {
+      let currentPath = params.path || '/home/user/Рабочий стол';
+      createWindow({
+        appId: 'files',
+        title: 'Файлы — Файловый менеджер OC 535',
+        icon: '📁',
+        width: 780,
+        height: 490,
+        contentHtml: `
+          <div class="flex h-full">
+            <!-- Sidebar -->
+            <div class="w-48 bg-slate-100/80 dark:bg-slate-900/80 border-r border-slate-400/20 p-3 flex flex-col justify-between shrink-0">
+              <div class="space-y-1 text-xs font-medium">
+                <button data-nav-path="/home/user/Рабочий стол" class="interactive w-full text-left px-3 py-2 rounded-xl hover:bg-orange-500/15 flex items-center gap-2">🖥️ Рабочий стол</button>
+                <button data-nav-path="/home/user/Загрузки" class="interactive w-full text-left px-3 py-2 rounded-xl hover:bg-orange-500/15 flex items-center gap-2">📥 Загрузки</button>
+                <button data-nav-path="/home/user/Документы" class="interactive w-full text-left px-3 py-2 rounded-xl hover:bg-orange-500/15 flex items-center gap-2">📄 Документы</button>
+                <button data-nav-path="/home/user" class="interactive w-full text-left px-3 py-2 rounded-xl hover:bg-orange-500/15 flex items-center gap-2">🏠 Домашняя папка</button>
+              </div>
+              <button class="fm-upload interactive w-full py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow transition">⬆️ Загрузить .hik</button>
+            </div>
+
+            <!-- Main Content -->
+            <div class="flex-1 flex flex-col min-w-0">
+              <div class="h-11 px-4 border-b border-slate-400/20 flex items-center justify-between bg-white/50 dark:bg-slate-800/50">
+                <div class="fm-breadcrumb font-mono-code text-xs font-semibold truncate">${currentPath}</div>
+                <span class="text-[11px] opacity-60">Двойной клик по .hik запускает установку</span>
+              </div>
+              <div class="fm-grid p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 overflow-y-auto content-start flex-1"></div>
+            </div>
+          </div>
+        `,
+        onMount(winEl) {
+          winEl.querySelector('.fm-upload').addEventListener('click', () => realFileInput.click());
+
+          function renderDir(path) {
+            currentPath = path;
+            winEl.querySelector('.fm-breadcrumb').textContent = path;
+            const grid = winEl.querySelector('.fm-grid');
+            const items = path === '/home/user'
+              ? virtualFiles
+              : virtualFiles.filter(f => f.path === path);
+
+            if (items.length === 0) {
+              grid.innerHTML = `<div class="col-span-full text-center text-xs opacity-60 py-12">Папка пуста. Перетащите сюда файл .hik с вашего компьютера.</div>`;
+              return;
+            }
+
+            grid.innerHTML = items.map(f => {
+              const isHik = f.name.endsWith('.hik');
+              return `
+                <div data-fm-id="${f.id}" class="interactive p-3 rounded-2xl border border-slate-400/20 hover:border-orange-500 bg-white dark:bg-slate-800 flex flex-col items-center text-center gap-2 transition">
+                  <div class="text-3xl">${isHik ? '📦' : '📄'}</div>
+                  <div class="text-xs font-semibold break-all line-clamp-2">${f.name}</div>
+                  <div class="text-[10px] opacity-60 font-mono-code">${f.size}</div>
+                </div>
+              `;
+            }).join('');
+
+            grid.querySelectorAll('[data-fm-id]').forEach(card => {
+              card.addEventListener('dblclick', () => {
+                const file = virtualFiles.find(x => x.id === card.getAttribute('data-fm-id'));
+                if (file) openVirtualFile(file);
+              });
+            });
+          }
+
+          winEl.querySelectorAll('[data-nav-path]').forEach(btn => {
+            btn.addEventListener('click', () => renderDir(btn.getAttribute('data-nav-path')));
+          });
+
+          renderDir(currentPath);
+        }
+      });
+    }
+
+    // === APP 4: LINUX TERMINAL (BASH + HIK CLI) ===
+    function launchTerminal() {
+      createWindow({
+        appId: 'terminal',
+        title: 'user@oc535: ~ — bash',
+        icon: '💻',
+        width: 720,
+        height: 460,
+        contentHtml: `
+          <div class="term-body bg-slate-950 text-slate-100 font-mono-code text-xs p-4 flex-1 overflow-y-auto flex flex-col justify-between">
+            <div class="term-output space-y-1.5 selectable-text">
+              <div class="text-emerald-400">OC 535 Linux 6.12.0-535-generic (tty1) — Architect Edition</div>
+              <div class="text-slate-400">Введите <span class="text-amber-300">help</span> для списка команд или <span class="text-amber-300">neofetch</span> для информации о системе.</div>
+            </div>
+            <div class="flex items-center gap-2 pt-3 mt-2 border-t border-slate-800">
+              <span class="text-emerald-400 font-bold shrink-0">user@oc535:~$</span>
+              <input type="text" class="term-input w-full bg-transparent text-white outline-none font-mono-code" autofocus />
+            </div>
+          </div>
+        `,
+        onMount(winEl) {
+          const out = winEl.querySelector('.term-output');
+          const input = winEl.querySelector('.term-input');
+
+          function printLine(html) {
+            const div = document.createElement('div');
+            div.innerHTML = html;
+            out.appendChild(div);
+            out.parentElement.scrollTop = out.parentElement.scrollHeight;
+          }
+
+          input.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            const cmdRaw = input.value.trim();
+            input.value = '';
+            if (!cmdRaw) return;
+
+            printLine(`<span class="text-emerald-400 font-bold">user@oc535:~$</span> <span>${cmdRaw}</span>`);
+            const parts = cmdRaw.split(' ');
+            const cmd = parts[0].toLowerCase();
+
+            if (cmd === 'clear') {
+              out.innerHTML = '';
+            } else if (cmd === 'help') {
+              printLine(`<div class="text-slate-300 space-y-0.5">
+                <div><span class="text-orange-400">neofetch</span> — информация о ядре и OC 535</div>
+                <div><span class="text-orange-400">ls</span> — список файлов в системе</div>
+                <div><span class="text-orange-400">hik list</span> — установленные пакеты .hik</div>
+                <div><span class="text-orange-400">hik install &lt;файл.hik&gt;</span> — установить пакет .hik</div>
+                <div><span class="text-orange-400">hik create &lt;имя&gt;</span> — создать новый пакет .hik</div>
+                <div><span class="text-orange-400">uname -a</span> — версия ядра Linux</div>
+                <div><span class="text-orange-400">firefox</span> — запустить браузер Firefox</div>
+                <div><span class="text-orange-400">clear</span> — очистить терминал</div>
+              </div>`);
+            } else if (cmd === 'uname') {
+              printLine('Linux oc535 6.12.0-535-generic #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux');
+            } else if (cmd === 'neofetch') {
+              printLine(`<pre class="text-orange-400 leading-tight my-1">
+   ██████╗  ██████╗    ███████╗██████╗ ███████╗
+  ██╔═══██╗██╔════╝    ██╔════╝╚════██╗██╔════╝
+  ██║   ██║██║         ███████╗ █████╔╝███████╗
+  ██║   ██║██║         ╚════██║ ╚═══██╗╚════██║
+  ╚██████╔╝╚██████╗    ███████║██████╔╝███████║
+   ╚═════╝  ╚═════╝    ╚══════╝╚═════╝ ╚══════╝</pre>
+   <div class="text-slate-300">
+     <div><strong class="text-orange-400">OS:</strong> OC 535 Workstation (64-bit)</div>
+     <div><strong class="text-orange-400">Kernel:</strong> 6.12.0-535-generic</div>
+     <div><strong class="text-orange-400">DE:</strong> 535-Shell (GNOME/Adwaita Hybrid)</div>
+     <div><strong class="text-orange-400">Package Manager:</strong> hik-pkg v1.4.2 (.hik)</div>
+     <div><strong class="text-orange-400">Browser:</strong> Firefox 133.0-535</div>
+   </div>`);
+            } else if (cmd === 'ls') {
+              printLine(virtualFiles.map(f => `<span class="${f.name.endsWith('.hik') ? 'text-emerald-400 font-bold' : 'text-sky-300'} mr-4">${f.name}</span>`).join(''));
+            } else if (cmd === 'firefox') {
+              openApp('firefox');
+              printLine('Запуск Firefox для OC 535...');
+            } else if (cmd === 'hik') {
+              const sub = parts[1];
+              if (sub === 'list') {
+                if (installedHikApps.length === 0) printLine('Установленных пакетов .hik пока нет.');
+                else installedHikApps.forEach(a => printLine(`• <span class="text-emerald-400">${a.id}</span> (${a.version}) — ${a.name}`));
+              } else if (sub === 'install' && parts[2]) {
+                const target = virtualFiles.find(f => f.name === parts[2]);
+                if (!target) printLine(`<span class="text-rose-400">Ошибка: файл ${parts[2]} не найден.</span>`);
+                else {
+                  printLine(`Открытие установщика для ${target.name}...`);
+                  openHikInstallerWithFile(target);
+                }
+              } else if (sub === 'create' && parts[2]) {
+                const appName = parts.slice(2).join(' ');
+                const fname = `${parts[2].toLowerCase()}.hik`;
+                const vFile = {
+                  id: `cli-${Date.now()}`,
+                  path: '/home/user/Рабочий стол',
+                  name: fname,
+                  type: 'hik',
+                  size: '14 КБ',
+                  content: JSON.stringify({
+                    format: 'HIK-PKG-V1',
+                    id: `hik-${parts[2].toLowerCase()}`,
+                    name: appName,
+                    version: '1.0.0',
+                    author: 'user@oc535',
+                    icon: '🛠️',
+                    description: `Создано в терминале OC 535 командой hik create.`
+                  }, null, 2)
+                };
+                virtualFiles.push(vFile);
+                saveState();
+                renderDesktopIcons();
+                printLine(`<span class="text-emerald-400">✓ Пакет ${fname} создан на Рабочем столе!</span>`);
+              } else {
+                printLine('Использование: hik [list | install <файл.hik> | create <имя>]');
+              }
+            } else {
+              printLine(`<span class="text-rose-400">bash: ${cmd}: команда не найдена</span>`);
+            }
+          });
+        }
+      });
+    }
+
+    // === APP 5: SYSTEM SETTINGS ("ПАРАМЕТРЫ OC 535") ===
+    function launchSettings() {
+      createWindow({
+        appId: 'settings',
+        title: 'Параметры системы OC 535',
+        icon: '⚙️',
+        width: 780,
+        height: 520,
+        contentHtml: `
+          <div class="flex h-full">
+            <div class="w-52 bg-slate-100/80 dark:bg-slate-900/80 border-r border-slate-400/20 p-3 space-y-1 text-xs font-medium shrink-0">
+              <button data-set-tab="appearance" class="set-nav interactive w-full text-left px-3 py-2.5 rounded-xl bg-orange-500 text-white font-semibold">🎨 Внешний вид и Курсор</button>
+              <button data-set-tab="hik" class="set-nav interactive w-full text-left px-3 py-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10">📦 Пакеты .hik</button>
+              <button data-set-tab="about" class="set-nav interactive w-full text-left px-3 py-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10">🐧 О системе OC 535</button>
+            </div>
+            <div class="set-content flex-1 p-6 overflow-y-auto"></div>
+          </div>
+        `,
+        onMount(winEl) {
+          const content = winEl.querySelector('.set-content');
+
+          function showTab(tab) {
+            winEl.querySelectorAll('.set-nav').forEach(b => {
+              const active = b.getAttribute('data-set-tab') === tab;
+              b.className = `set-nav interactive w-full text-left px-3 py-2.5 rounded-xl ${active ? 'bg-orange-500 text-white font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/10'}`;
+            });
+
+            if (tab === 'appearance') {
+              content.innerHTML = `
+                <div class="space-y-6">
+                  <div>
+                    <h2 class="font-bold text-base">Тема оформления рабочего стола</h2>
+                    <p class="text-xs opacity-70 mb-3">Переключение между светлым и тёмным режимом 535-Shell</p>
+                    <div class="grid grid-cols-2 gap-3">
+                      <button data-theme-pick="light" class="interactive p-4 rounded-2xl border-2 ${!document.body.classList.contains('dark-theme') ? 'border-orange-500' : 'border-slate-400/20'} bg-white text-slate-900 text-left shadow-sm">
+                        <div class="font-bold text-xs">☀️ Светлая тема (По умолчанию)</div>
+                        <div class="text-[11px] opacity-70 mt-1">Чистый современный стиль Linux Workstation</div>
+                      </button>
+                      <button data-theme-pick="dark" class="interactive p-4 rounded-2xl border-2 ${document.body.classList.contains('dark-theme') ? 'border-orange-500' : 'border-slate-400/20'} bg-slate-900 text-white text-left shadow-sm">
+                        <div class="font-bold text-xs">🌙 Тёмная тема</div>
+                        <div class="text-[11px] opacity-70 mt-1">Ночной режим для разработчиков</div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h2 class="font-bold text-base">Указатель мыши Linux (Кастомный курсор OC 535)</h2>
+                    <p class="text-xs opacity-70 mb-3">При наведении на окно OC 535 используется системный рендер курсора Linux</p>
+                    <div class="grid grid-cols-3 gap-3">
+                      <button data-cursor-pick="adwaita" class="interactive p-3 rounded-xl border ${currentCursorStyle === 'adwaita' ? 'border-orange-500 bg-orange-500/10' : 'border-slate-400/20'} text-xs font-semibold">
+                        🐧 Adwaita Linux (Чёрно-белый)
+                      </button>
+                      <button data-cursor-pick="breeze" class="interactive p-3 rounded-xl border ${currentCursorStyle === 'breeze' ? 'border-orange-500 bg-orange-500/10' : 'border-slate-400/20'} text-xs font-semibold">
+                        ❄️ Breeze White
+                      </button>
+                      <button data-cursor-pick="x11" class="interactive p-3 rounded-xl border ${currentCursorStyle === 'x11' ? 'border-orange-500 bg-orange-500/10' : 'border-slate-400/20'} text-xs font-semibold">
+                        🔥 535 Architect Orange
+                      </button>
+                    </div>
+                    <div class="mt-4 flex items-center justify-between text-xs">
+                      <span>Размер курсора Linux: <strong class="set-csize-val">${currentCursorSize}px</strong></span>
+                      <input type="range" min="22" max="42" value="${currentCursorSize}" class="set-csize interactive w-48 accent-orange-500" />
+                    </div>
+                  </div>
+                </div>
+              `;
+              content.querySelectorAll('[data-theme-pick]').forEach(b => b.addEventListener('click', () => {
+                toggleTheme(b.getAttribute('data-theme-pick') === 'dark');
+                showTab('appearance');
+              }));
+              content.querySelectorAll('[data-cursor-pick]').forEach(b => b.addEventListener('click', () => {
+                currentCursorStyle = b.getAttribute('data-cursor-pick');
+                localStorage.setItem('oc535_cursor_style', currentCursorStyle);
+                renderLinuxCursor();
+                showTab('appearance');
+              }));
+              content.querySelector('.set-csize').addEventListener('input', (e) => {
+                currentCursorSize = Number(e.target.value);
+                localStorage.setItem('oc535_cursor_size', String(currentCursorSize));
+                content.querySelector('.set-csize-val').textContent = `${currentCursorSize}px`;
+                renderLinuxCursor();
+              });
+            } else if (tab === 'hik') {
+              content.innerHTML = `
+                <div class="space-y-4">
+                  <div class="flex items-center justify-between">
+                    <h2 class="font-bold text-base">Управление пакетами .hik</h2>
+                    <button class="set-open-hm interactive px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Открыть конструктор .hik</button>
+                  </div>
+                  <p class="text-xs opacity-75">Все приложения в OC 535 изолированы и устанавливаются из пакетов формата .hik.</p>
+                  <div class="space-y-2">
+                    ${getAllApps().map(a => `
+                      <div class="p-3 rounded-xl border border-slate-400/20 flex items-center justify-between text-xs">
+                        <div class="flex items-center gap-2.5">
+                          <span class="text-xl">${a.icon}</span>
+                          <div>
+                            <div class="font-bold">${a.name}</div>
+                            <div class="text-[11px] opacity-60 font-mono-code">${a.version || '1.0'} • ${a.builtin ? 'Системный пакет' : 'Пользовательский .hik'}</div>
+                          </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 font-mono-code text-[10px] font-bold">Установлено</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `;
+              content.querySelector('.set-open-hm').addEventListener('click', () => openApp('hik-installer'));
+            } else if (tab === 'about') {
+              content.innerHTML = `
+                <div class="space-y-5">
+                  <div class="flex items-center gap-4 p-5 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow-lg">
+                    <div class="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center font-mono-code font-bold text-2xl">535</div>
+                    <div>
+                      <h2 class="text-xl font-bold">OC 535 Workstation</h2>
+                      <p class="text-xs opacity-90">Создано главным архитектором Linux • Сборка 2026.12</p>
+                    </div>
+                  </div>
+                  <div class="rounded-2xl border border-slate-400/20 divide-y divide-slate-400/20 text-xs">
+                    <div class="p-3.5 flex justify-between"><span class="opacity-70">Имя устройства</span><span class="font-mono-code font-semibold">oc535-architect-pc</span></div>
+                    <div class="p-3.5 flex justify-between"><span class="opacity-70">Версия ядра</span><span class="font-mono-code font-semibold">Linux 6.12.0-535-generic</span></div>
+                    <div class="p-3.5 flex justify-between"><span class="opacity-70">Формат пакетов</span><span class="font-mono-code font-semibold text-emerald-600">HIK-PKG-V1 (.hik)</span></div>
+                    <div class="p-3.5 flex justify-between"><span class="opacity-70">Графическая система</span><span class="font-mono-code font-semibold">Wayland / 535-Shell</span></div>
+                    <div class="p-3.5 flex justify-between"><span class="opacity-70">Браузер по умолчанию</span><span class="font-mono-code font-semibold">Mozilla Firefox 133.0-535</span></div>
+                  </div>
+                </div>
+              `;
+            }
+          }
+
+          winEl.querySelectorAll('.set-nav').forEach(b => b.addEventListener('click', () => showTab(b.getAttribute('data-set-tab'))));
+          showTab('appearance');
+        }
+      });
+    }
+
+    // === APP 6: TEXT / CODE EDITOR ===
+    function launchEditor(params = {}) {
+      const file = params.file || {
+        id: `note-${Date.now()}`,
+        path: '/home/user/Документы',
+        name: 'новый_документ.txt',
+        type: 'text',
+        size: '1 КБ',
+        content: ''
+      };
+
+      createWindow({
+        appId: 'editor',
+        title: `${file.name} — Редактор OC 535`,
+        icon: '📝',
+        width: 640,
+        height: 440,
+        contentHtml: `
+          <div class="flex flex-col h-full">
+            <div class="p-2 border-b border-slate-400/20 flex items-center justify-between bg-slate-50 dark:bg-slate-900 text-xs">
+              <span class="font-mono-code opacity-75">${file.path}/${file.name}</span>
+              <button class="ed-save interactive px-3 py-1 rounded-lg bg-orange-500 text-white font-semibold">Сохранить</button>
+            </div>
+            <textarea class="ed-area selectable-text flex-1 p-4 bg-white dark:bg-slate-950 font-mono-code text-xs outline-none resize-none">${file.content}</textarea>
+          </div>
+        `,
+        onMount(winEl) {
+          winEl.querySelector('.ed-save').addEventListener('click', () => {
+            file.content = winEl.querySelector('.ed-area').value;
+            if (!virtualFiles.some(f => f.id === file.id)) {
+              virtualFiles.push(file);
+            }
+            saveState();
+            renderDesktopIcons();
+            showToast('Файл сохранён', `${file.name} обновлён в файловой системе`, '💾');
+          });
+        }
+      });
+    }
+
+    // --- 9. OVERVIEW ("ОБЗОР") & CONTEXT MENU ---
+    const overviewModal = document.getElementById('overview-modal');
+    const overviewGrid = document.getElementById('overview-grid');
+    const overviewSearch = document.getElementById('overview-search');
+
+    function toggleOverview() {
+      overviewModal.classList.toggle('hidden');
+      if (!overviewModal.classList.contains('hidden')) {
+        overviewSearch.value = '';
+        renderOverview('');
+        overviewSearch.focus();
+      }
+    }
+
+    function renderOverview(query) {
+      const q = query.toLowerCase();
+      const apps = getAllApps().filter(a => a.name.toLowerCase().includes(q));
+      overviewGrid.innerHTML = apps.map(app => `
+        <button data-ov-app="${app.id}" class="interactive p-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex flex-col items-center gap-2.5 transition">
+          <div class="w-14 h-14 rounded-2xl bg-gradient-to-br ${app.color} flex items-center justify-center text-3xl shadow-lg">${app.icon}</div>
+          <span class="text-xs font-semibold text-center">${app.name}</span>
+        </button>
+      `).join('');
+
+      overviewGrid.querySelectorAll('[data-ov-app]').forEach(b => {
+        b.addEventListener('click', () => openApp(b.getAttribute('data-ov-app')));
+      });
+    }
+
+    document.getElementById('btn-activities').addEventListener('click', toggleOverview);
+    document.getElementById('dock-launcher-btn').addEventListener('click', toggleOverview);
+    overviewSearch.addEventListener('input', (e) => renderOverview(e.target.value));
+
+    // Context Menu on Desktop
+    const contextMenu = document.getElementById('context-menu');
+    desktopArea.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu.style.left = `${Math.min(window.innerWidth - 230, e.clientX)}px`;
+      contextMenu.style.top = `${Math.min(window.innerHeight - 180, e.clientY)}px`;
+      contextMenu.classList.remove('hidden');
+    });
+
+    contextMenu.querySelectorAll('[data-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const act = btn.getAttribute('data-action');
+        contextMenu.classList.add('hidden');
+        if (act === 'upload-hik') realFileInput.click();
+        if (act === 'open-terminal') openApp('terminal');
+        if (act === 'open-settings') openApp('settings');
+        if (act === 'new-folder') {
+          virtualFiles.push({
+            id: `doc-${Date.now()}`,
+            path: '/home/user/Рабочий стол',
+            name: `заметка_${virtualFiles.length + 1}.txt`,
+            type: 'text',
+            size: '1 КБ',
+            content: 'Новая заметка в OC 535'
+          });
+          saveState();
+          renderDesktopIcons();
+        }
+      });
+    });
+
+    // --- 10. INITIAL BOOT RENDER ---
+    renderDock();
+    renderDesktopIcons();
+  </script>
+</body>
+</html>
